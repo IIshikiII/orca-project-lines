@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Навайбкожено</title>
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <main>
+    <article aria-label="Статистика кода проекта">
+      <header>
+        <div class="identity">
+          <span class="project" id="project">Проект</span>
+          <span class="branch" id="branch" hidden></span>
+        </div>
+        <button id="refresh" type="button" aria-label="Пересчитать строки" title="Пересчитать строки" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20 5v5h-5"/><path d="M19.4 9a8 8 0 1 0 .1 5.7"/>
+          </svg>
+        </button>
+      </header>
+      <div class="body">
+        <h1>Навайбкожено</h1>
+        <div class="reading" id="reading" hidden>
+          <strong id="lines"></strong>
+          <span id="unit">строк кода</span>
+        </div>
+        <p class="state" id="state" role="status">Определяем проект…</p>
+        <div id="mix" class="mix" hidden>
+          <div id="strip" class="strip" aria-hidden="true"></div>
+          <ul id="legend" aria-label="Распределение строк по языкам"></ul>
+        </div>
+      </div>
+      <footer id="footer" hidden>
+        <span id="files"></span>
+        <span id="basis" title="Какие исходные строки включены в подсчёт"></span>
+      </footer>
+    </article>
+  </main>
+  <script src="panel.js" defer></script>
+</body>
+</html>

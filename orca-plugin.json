@@ -1,0 +1,23 @@
+{
+  "manifestVersion": 2,
+  "id": "project-lines",
+  "name": "Навайбкожено",
+  "description": "Строки своего кода, файлы и языки активного проекта.",
+  "version": "1.0.0",
+  "engines": { "orca": ">=1.4.280" },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "worker.mjs",
+  "capabilities": [{ "kind": "workspace:read" }],
+  "contributes": {
+    "panels": [
+      {
+        "id": "lines",
+        "title": "Навайбкожено",
+        "icon": "bar-chart-3",
+        "ui": "html",
+        "entry": "panel.html"
+      }
+    ]
+  }
+}
