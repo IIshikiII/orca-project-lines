@@ -8,36 +8,54 @@
 </head>
 <body>
   <main>
-    <article aria-label="Статистика кода проекта">
-      <header>
-        <div class="identity">
-          <span class="project" id="project">Проект</span>
-          <span class="branch" id="branch" hidden></span>
-        </div>
-        <button id="refresh" type="button" aria-label="Пересчитать строки" title="Пересчитать строки" disabled>
-          <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M20 5v5h-5"/><path d="M19.4 9a8 8 0 1 0 .1 5.7"/>
-          </svg>
+    <article aria-labelledby="heading">
+      <header class="identity">
+        <span class="project" id="project">Проект</span>
+        <span class="branch" id="branch" hidden></span>
+        <button id="refresh" class="icon-button" type="button" aria-label="Пересчитать строки" title="Пересчитать строки" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v5h-5M19.4 9a8 8 0 1 0 .1 5.7"/></svg>
         </button>
       </header>
-      <div class="body">
-        <h1>Навайбкожено</h1>
-        <div class="reading" id="reading" hidden>
-          <strong id="lines"></strong>
-          <span id="unit">строк кода</span>
-        </div>
-        <p class="state" id="state" role="status">Определяем проект…</p>
+      <section class="overview">
+        <h1 id="heading">Навайбкожено</h1>
+        <div class="reading" id="reading" hidden><strong id="lines"></strong><span id="unit">строк кода</span></div>
         <div id="mix" class="mix" hidden>
           <div id="strip" class="strip" aria-hidden="true"></div>
-          <ul id="legend" aria-label="Распределение строк по языкам"></ul>
+          <ul id="legend" aria-label="Строки по языкам"></ul>
         </div>
-      </div>
-      <footer id="footer" hidden>
-        <span id="files"></span>
-        <span id="basis" title="Какие исходные строки включены в подсчёт"></span>
-      </footer>
+        <p class="state" id="state" role="status">Определяем проект…</p>
+      </section>
+
+      <section class="history section" id="history" aria-labelledby="history-title" hidden>
+        <div class="section-head">
+          <h2 id="history-title">Динамика</h2>
+          <div class="periods" id="periods" role="group" aria-label="Период графика">
+            <button type="button" data-range="24h" aria-pressed="true">24 ч</button>
+            <button type="button" data-range="7d" aria-pressed="false">7 д</button>
+            <button type="button" data-range="30d" aria-pressed="false">30 д</button>
+            <button type="button" data-range="all" aria-pressed="false">Всё</button>
+          </div>
+        </div>
+        <div class="plot-key"><span title="Левая шкала, изменение за интервал"><i class="bar-key"></i>Изменение</span><span title="Правая шкала, сумма к концу интервала"><i class="line-key"></i>Всего</span></div>
+        <p class="state plot-state" id="history-state" role="status">Читаем историю Git…</p>
+        <div id="plot-body" hidden>
+          <svg id="plot" tabindex="0" role="slider" aria-label="История строк. Стрелки влево и вправо выбирают интервал." aria-orientation="horizontal"></svg>
+          <div class="point" id="point"><time id="point-date"></time><span id="point-delta" title="Изменение за интервал"></span><span id="point-total" title="Накопленное число строк"></span></div>
+        </div>
+      </section>
+
+      <section class="structure section" id="structure" aria-labelledby="tree-title" hidden>
+        <div class="section-head">
+          <h2 id="tree-title">Структура</h2>
+          <span class="quiet" id="tree-files"></span>
+        </div>
+        <div class="tree-scroll" id="tree" aria-label="Строки по папкам и файлам"></div>
+      </section>
+      <footer id="footer" hidden><span id="basis"></span></footer>
     </article>
   </main>
+  <script src="chart.js" defer></script>
+  <script src="structure.js" defer></script>
   <script src="panel.js" defer></script>
 </body>
 </html>

@@ -7,3 +7,15 @@ A newly initialized repository starts at zero. For a clone, the worker reads the
 Git supplies file lists, ignore rules, source attributes, rename/copy information and line diffs. Submodules, nested clones, symlinks, dependencies, generated output, binary assets and documentation are outside the count. Mark other imported or generated directories with `linguist-vendored` or `linguist-generated` in `.gitattributes`. For an adapted file, the optional attribute `orca-imported-at=<full commit>` excludes the version originally imported and counts later changes.
 
 An ordinary filesystem rename of inherited source with a small edit is credited like the same rename after staging: only the new or rewritten lines count. Git recognizes renames by similarity. A shallow clone can lack an adapted file’s original import commit; when the clone baseline contains that path, its version supplies the comparison instead.
+
+## History
+
+The worker follows the current branch's first-parent Git history by committer time. For each completed interval it counts the last committed tree on that branch, using the same nonblank-line, language and import rules as the current reading. The current worktree's attribution rules also apply to historical paths. Marking a directory as vendored excludes its earlier imports from the graph. An adapted file starts earning lines after its recorded adoption point.
+
+The left scale shows the difference between consecutive totals, starting with the last total before the displayed range. An interval with no change has a zero delta. A merge counts the net change at the point where it reached this branch. The line on the right scale shows the total still present at each point. Adding and deleting the same lines within an interval nets to zero. The current interval includes uncommitted files and edits at the moment of the summary. Git has no historical timestamps for intermediate working-tree edits.
+
+The 24-hour view uses hourly intervals. The seven- and 30-day views use local calendar days. The full-history view begins with the first available commit after the baseline and groups long histories into at most 30 intervals. If shallow history supplies neither a previous tree nor a known baseline, that earlier value is unknown. The plot leaves a gap and the readout uses a dash for an unavailable value or delta.
+
+## Directory totals
+
+The same per-file count supplies the headline, language totals and directory index. Each file contributes to every ancestor along its relative path. A module laid out as a directory therefore has its own expandable branch. Every directory count equals the sum of its immediate children, regardless of how many children are visible. Zero-contribution paths are omitted. The worker returns up to 48 children per page, ordered by lines and then name, and resolves expansion requests against the in-memory index for that exact workspace snapshot.

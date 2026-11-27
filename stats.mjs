@@ -31,12 +31,15 @@ const noSource = /(?:\.min\.(?:js|css)|\.generated\.\w+|\.g\.cs|\.pb\.(?:go|cc|h
 const oid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 const emptyBlob = /^0+$/
 
+// A partial clone may have a promisor remote. Counting must stay on this machine.
+export const gitEnvironment = { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' }
+
 // Read only Git metadata and source. Run no diff drivers or external diff helpers.
-function git(root, args, { input, codes = [0], env } = {}) {
+export function git(root, args, { input, codes = [0], env, signal } = {}) {
   return new Promise((accept, reject) => {
     const child = execFile('git', ['--no-pager', '-C', root, ...args], {
-      encoding: 'buffer', maxBuffer: 96 * 1024 * 1024, timeout: 45_000,
-      env: { ...process.env, ...env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' },
+      encoding: 'buffer', maxBuffer: 96 * 1024 * 1024, timeout: 45_000, signal,
+      env: { ...gitEnvironment, ...env },
     }, (err, stdout) => {
       if (err && !codes.includes(err.code)) reject(new Error('Git не смог прочитать состояние проекта'))
       else accept(stdout)
@@ -46,7 +49,7 @@ function git(root, args, { input, codes = [0], env } = {}) {
   })
 }
 
-const nul = buffer => {
+export const nul = buffer => {
   const fields = buffer.toString('utf8').split('\0')
   fields.pop()
   return fields
@@ -133,13 +136,13 @@ async function baseline(root) {
   throw new Error('Укажи исходный коммит проекта в git config orcaLines.baseline')
 }
 
-function eligible(name) {
+export function eligible(name) {
   const leaf = basename(name)
   if (!leaf || name.endsWith('/') || noSource.test(leaf) || name.split('/').some(s => skippedDirs.has(s))) return false
   return byName.has(leaf) || byExtension.has(extname(leaf).slice(1).toLowerCase()) || !leaf.includes('.')
 }
 
-function language(name, bytes) {
+export function language(name, bytes) {
   const leaf = basename(name)
   const known = byName.get(leaf) ?? byExtension.get(extname(leaf).slice(1).toLowerCase())
   if (known) return known
@@ -165,8 +168,8 @@ async function readSource(path, name) {
   }
 }
 
-async function sourceFiles(root) {
-  const names = [...new Set(nul(await git(root, ['ls-files', '--cached', '--others', '--exclude-standard', '-z'])).filter(eligible))]
+export async function sourceFiles(root, paths) {
+  const names = [...new Set((paths ?? nul(await git(root, ['ls-files', '--cached', '--others', '--exclude-standard', '-z']))).filter(eligible))]
   if (!names.length) return []
   const attrs = nul(await git(root,
     ['check-attr', '--stdin', '-z', 'linguist-vendored', 'linguist-generated', 'orca-imported-at'],
@@ -181,9 +184,9 @@ async function sourceFiles(root) {
   return names.filter(name => !excluded.has(name)).map(name => ({ name, importedAt: imports.get(name) }))
 }
 
-async function comparison(root, commit, env) {
+export async function comparison(root, commit, env, revision) {
   const flags = ['diff', '--raw', '-z', '--no-abbrev', '--no-ext-diff', '--no-textconv', '--ignore-submodules=all',
-                 '--find-renames', '--find-copies-harder', '-l1000', commit, '--']
+                 '--find-renames', '--find-copies-harder', '-l1000', commit, ...(revision ? [revision] : []), '--']
   const [raw, tree] = await Promise.all([git(root, flags, { env }), git(root, ['ls-tree', '-r', '-z', commit])])
   const fields = nul(raw)
   const changes = new Map(), moves = new Map(), blobs = new Set(), originals = new Map()
@@ -246,6 +249,10 @@ async function incomingLines(root, name, text, bytes, incoming, headFiles) {
   const path = headFiles.moves.get(name) ?? name
   if (!headFiles.originals.has(path)) return undefined
   const blame = await git(root, ['blame', '--incremental', '--root', '-w', '--contents', '-', '--', path], { input: bytes })
+  return excludedLines(blame, text, incoming)
+}
+
+export function excludedLines(blame, text, incoming) {
   const excluded = new Uint8Array(text.split('\n').length)
   for (const match of blame.toString().matchAll(/^([0-9a-f]+) \d+ (\d+) (\d+)$/gm)) {
     if (incoming.has(match[1])) {
@@ -256,7 +263,7 @@ async function incomingLines(root, name, text, bytes, incoming, headFiles) {
   return excluded
 }
 
-function nonblank(text, excluded) {
+export function nonblank(text, excluded) {
   return text.split('\n').reduce((sum, line, i) =>
     sum + Number(!excluded?.[i] && Boolean(line.trim())), 0)
 }
@@ -265,6 +272,10 @@ async function addedLines(root, name, previous, excluded) {
   const before = await git(root, ['cat-file', 'blob', previous])
   const patch = await git(root, ['diff', '--no-index', '--no-ext-diff', '--no-textconv', '--no-color',
     '--ignore-all-space', '--unified=0', '--', '-', './' + name], { input: before, codes: [0, 1] })
+  return countPatch(patch, excluded)
+}
+
+export function countPatch(patch, excluded) {
   let row = -1, count = 0
   for (const line of patch.toString('utf8').split('\n')) {
     const header = /^@@ -[\d,]+ \+(\d+)(?:,\d+)? @@/.exec(line)
@@ -277,28 +288,25 @@ async function addedLines(root, name, previous, excluded) {
   return count
 }
 
-export async function countProject(worktreePath) {
-  let root
-  try {
-    root = await realpath((await git(worktreePath, ['rev-parse', '--show-toplevel'])).toString().trimEnd())
-  } catch {
-    throw new Error('Счётчик доступен в локальном Git-проекте')
-  }
-  const [base, files, format] = await Promise.all([
-    baseline(root), sourceFiles(root), git(root, ['rev-parse', '--show-object-format']),
-  ])
-  const groups = new Map(), totals = new Map(), imported = new Map()
+export async function sourceGroups(root, base, files, revision) {
+  const groups = new Map(), imported = new Map()
   const missingImport = new Set()
-  let counted = 0
   for (const file of files) {
     let commit = base.commit
     if (file.importedAt) {
       if (!imported.has(file.importedAt)) {
         const id = await sha(root, file.importedAt)
+        // A later adoption marker also applies to the history of that path.
+        // Its original contents never become an addition on an earlier date.
+        if (id && revision && (await git(root, ['merge-base', id, revision], { codes: [0, 1] })).toString().trim() !== id) {
+          imported.set(file.importedAt, false)
+          continue
+        }
         const ancestor = id && commit && (await git(root, ['merge-base', id, commit], { codes: [0, 1] })).toString().trim()
         imported.set(file.importedAt, id ? (ancestor === id ? commit : id) : undefined)
       }
       commit = imported.get(file.importedAt)
+      if (commit === false) continue
       if (commit === undefined) {
         if (!base.commit) continue
         // A shallow checkout can still have the adopted file in its clone snapshot.
@@ -309,9 +317,23 @@ export async function countProject(worktreePath) {
     if (!groups.has(commit)) groups.set(commit, [])
     groups.get(commit).push(file.name)
   }
+  return {groups, missingImport}
+}
 
+export async function countProject(worktreePath) {
+  let root
+  try {
+    root = await realpath((await git(worktreePath, ['rev-parse', '--show-toplevel'])).toString().trimEnd())
+  } catch {
+    throw new Error('Счётчик доступен в локальном Git-проекте')
+  }
+  const [base, files, format, revision] = await Promise.all([
+    baseline(root), sourceFiles(root), git(root, ['rev-parse', '--show-object-format']), sha(root, 'HEAD'),
+  ])
+  const {groups, missingImport} = await sourceGroups(root, base, files)
+  const totals = new Map(), paths = []
   const commits = new Set([...groups.keys()].filter(Boolean))
-  const head = base.incoming?.size ? await sha(root, 'HEAD') : null
+  const head = base.incoming?.size ? revision : null
   if (head) commits.add(head)
   const hashFormat = format.toString().trim()
   const trees = await compareTrees(root, commits, files, hashFormat)
@@ -356,7 +378,7 @@ export async function countProject(worktreePath) {
         const excluded = await incomingLines(root, name, text, bytes, base.incoming, trees.get(head))
         const lines = before ? await addedLines(root, name, before, excluded) : nonblank(text, excluded)
         if (lines) {
-          counted++
+          paths.push([name, lines])
           totals.set(lang, (totals.get(lang) ?? 0) + lines)
         }
       }
@@ -364,5 +386,7 @@ export async function countProject(worktreePath) {
     await Promise.all(Array.from({ length: Math.min(4, names.length) }, next))
   }
   const languages = [...totals].map(([name, lines]) => ({ name, lines })).sort((a, b) => b.lines - a.lines || a.name.localeCompare(b.name))
-  return { lines: languages.reduce((sum, entry) => sum + entry.lines, 0), files: counted, languages, basis: base.basis }
+  if (revision !== await sha(root, 'HEAD')) throw new Error('Ветка изменилась во время подсчёта. Обнови статистику.')
+  const lines = languages.reduce((sum, entry) => sum + entry.lines, 0)
+  return { lines, files: paths.length, languages, basis: base.basis, paths, root, base, head: revision, observedAt: Date.now() }
 }
