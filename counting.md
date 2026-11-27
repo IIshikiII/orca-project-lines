@@ -1,0 +1,7 @@
+# Project line count
+
+The number on the card is the current number of nonblank lines of first-party source, including comments, in the selected local Git worktree. When a project begins as a clone, its starting code contributes zero. New files and added or rewritten lines on top of that starting point contribute immediately, including uncommitted edits. Removing code removes it from the total. The secondary figures show contributing files and source languages. This is a measure of code developed in the project. Git does not identify the human or AI that typed an individual line.
+
+A newly initialized repository starts at zero. For a clone, the worker reads the checkout's original clone entry from its shared Git reflog. If the reflog has expired and there is a remote, the conservative comparison point is the merge base with the upstream branch. A repository owner can pin an import commit with `git config orcaLines.baseline <commit>`. A remote repository without a usable comparison point reports that a baseline is needed. Each worktree is compared with its own current files.
+
+Git supplies file lists, ignore rules, source attributes, rename/copy information and line diffs. Submodules, nested clones, symlinks, dependencies, generated output, binary assets and documentation are outside the count. Mark other imported or generated directories with `linguist-vendored` or `linguist-generated` in `.gitattributes`. For an adapted file, the optional attribute `orca-imported-at=<full commit>` excludes the version originally imported and counts later changes.
