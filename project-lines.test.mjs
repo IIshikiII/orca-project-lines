@@ -64,6 +64,24 @@ test('reflog expiry, fetch and linked worktrees retain the full local project', 
   assert.equal((await countProject(root)).lines, 0)
 })
 
+test('an owner can retain older migrated history after expiry without affecting clones', async t => {
+  const {dir, root, remote, git, commit, publish} = repository(t)
+  commit(9, 1)
+  commit(11, 2)
+  publish()
+  git(root, 'reflog', 'expire', '--expire=all', '--all')
+  git(root, 'config', '--local', 'orcaLines.baseline', ':empty')
+  const snapshot = await reading(root)
+  assert.equal(snapshot.lines, 11)
+  const {points} = await projectHistory(snapshot, 'all', historyCache())
+  assert.equal(points[0].total, 9)
+  writeFileSync(join(root, '.gitattributes'), 'code.py linguist-vendored\n')
+  assert.equal((await countProject(root)).lines, 0)
+  const clone = join(dir, 'independent')
+  git(dir, 'clone', '-q', remote, clone)
+  assert.equal((await countProject(clone)).lines, 0)
+})
+
 test('a clone excludes inherited code and an incoming pull, a push preserves local credit', async t => {
   const {root, dir, remote, git, commit, publish, write} = repository(t)
   commit(10)

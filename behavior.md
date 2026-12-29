@@ -4,6 +4,8 @@ When the artist opens the Project Lines tab in Orca’s right sidebar, a card an
 
 **Given** a project initialized here and later pushed to a remote, **when** Git expires its first reflog entry, **then** the card keeps counting the project's own code from the beginning when the local repository's creation and history still identify that start. The same rule applies in linked worktrees. An explicit baseline takes priority. A clone continues to exclude its inherited code. The counter leaves Git settings intact.
 
+**Given** an owner moves a project with older commits into a newly created Git repository, **when** that checkout explicitly selects an empty baseline, **then** its own code counts from the beginning even after reflog expiry. Other clones keep their independent attribution. The plugin never writes this choice.
+
 The card inherits the active Orca theme. The upper plot shows project-owned lines on a nonnegative scale. Below it, bars on the same time axis show signed changes around their own zero. The artist can inspect individual values and choose the last 24 hours, seven days, 30 days or the available history. Opening the plugin for the first time already shows the branch's Git history. The last point includes the current working tree. A merge contributes its net change to this branch once.
 
 **Given** 120 lines immediately before the visible period, **when** the first interval removes 30 and the second removes the remaining 90, **then** the line starts at 120, falls to 90 and ends at zero. The bars show −30 and −90 below the change axis. An unknown opening balance leaves a gap and the first change unknown.

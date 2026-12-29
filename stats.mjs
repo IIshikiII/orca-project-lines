@@ -133,6 +133,8 @@ async function startedHere(root, common) {
 
 async function baseline(root) {
   const config = (await git(root, ['config', '--get', 'orcaLines.baseline'], { codes: [0, 1] })).toString().trim()
+  // A relocated owner's first commit can predate this Git directory.
+  if (config === ':empty') return { commit: null, basis: 'Код проекта' }
   if (config) {
     const commit = await sha(root, config)
     if (!commit) throw new Error('Не найдена исходная версия из orcaLines.baseline')
