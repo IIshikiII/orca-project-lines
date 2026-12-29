@@ -29,6 +29,7 @@ class HistoryPlot {
     const keep = this.range === range && this.points[this.pinned] && !this.points[this.pinned].live
       ? this.points[this.pinned].start : null
     this.points = data.points
+    this.openingTotal = data.openingTotal
     this.range = range
     const dateFmt = options => new Intl.DateTimeFormat('ru-RU', {timeZone: data.timeZone, ...options})
     this.hour = dateFmt({hour: '2-digit', minute: '2-digit'})
@@ -54,7 +55,7 @@ class HistoryPlot {
     const width = Math.round(svg.getBoundingClientRect().width)
     if (!width || !pts.length) return
     svg.replaceChildren()
-    svg.setAttribute('viewBox', '0 0 ' + width + ' 117')
+    svg.setAttribute('viewBox', '0 0 ' + width + ' 150')
     svg.setAttribute('aria-valuemin', '1')
     svg.setAttribute('aria-valuemax', String(pts.length))
     const add = (tag, attrs, text) => {
@@ -78,39 +79,50 @@ class HistoryPlot {
     }
     const signed = n => (n > 0 ? '+' : '') + compact(n)
     const deltas = pts.map(p => p.delta).filter(Number.isFinite)
-    const totals = pts.map(p => p.total).filter(Number.isFinite)
+    const totals = [this.openingTotal, ...pts.map(p => p.total)].filter(Number.isFinite)
     const minChange = Math.min(0, ...deltas), maxChange = Math.max(0, ...deltas)
-    const dLow = minChange < 0 ? -nice(-minChange) : 0
-    const dHigh = maxChange > 0 ? nice(maxChange) : dLow === 0 ? 1 : 0
-    const min = totals.length ? Math.min(...totals) : 0, max = totals.length ? Math.max(...totals) : 0
-    const step = nice((max - min || Math.max(2, max * .05)) / 2)
-    const tLow = Math.max(0, Math.floor((min === max ? min - step : min) / step) * step)
-    const tHigh = Math.max(tLow + step, Math.ceil((min === max ? max + step : max) / step) * step)
-    const left = this.left = Math.max(26, 6 + 5.7 * Math.max(signed(dLow).length, signed(dHigh).length))
-    const right = width - Math.max(26, 6 + 5.7 * Math.max(compact(tLow).length, compact(tHigh).length))
-    const top = 7, bottom = 96
+    // Leave room for both signed labels in a period with uneven gains
+    // and losses. The bars keep one linear scale on both sides of zero.
+    const margin = nice(Math.max(-minChange, maxChange)) / 3
+    const dLow = minChange < 0 ? -nice(Math.max(-minChange, margin)) : 0
+    const dHigh = maxChange > 0 ? nice(Math.max(maxChange, margin)) : 0
+    const ticks = [...new Set([dLow, 0, dHigh])]
+    if (ticks.length === 2 && (dHigh - dLow) >= 2) ticks.push(Math.round((dHigh + dLow) / 2))
+    const tLow = totals.length ? Math.min(...totals) : 0, tHigh = totals.length ? Math.max(...totals) : 0
+    // Exact values keep a one-line change in a large project legible.
+    const totalLabel = totals.length ? this.count.format(tHigh) : ''
+    const left = this.left = Math.max(26, 6 + 6.2 * Math.max(...ticks.map(t => signed(t).length)))
+    const right = width - Math.max(26, 6 + 6.2 * totalLabel.length)
+    // Share only time. A fall in the total must never cross the bars' zero.
+    const top = 7, totalBottom = 61, changeTop = 82, bottom = 129
     const slot = this.slot = Math.max(1, (right - left) / pts.length)
     const x = i => left + (i + .5) * slot
-    const deltaY = d => bottom - (d - dLow) / (dHigh - dLow) * (bottom - top)
-    const totalY = value => bottom - (value - tLow) / (tHigh - tLow) * (bottom - top)
+    const deltaY = d => dHigh === dLow ? (bottom + changeTop) / 2
+      : bottom - (d - dLow) / (dHigh - dLow) * (bottom - changeTop)
+    const totalY = value => tHigh === tLow ? (top + totalBottom) / 2
+      : totalBottom - (value - tLow) / (tHigh - tLow) * (totalBottom - top)
+    if (totals.length) {
+      for (const value of new Set([tHigh, tLow])) {
+        const y = totalY(value)
+        line(left, y, right, y, 'guide')
+        label(right + 4, y + 3, this.count.format(value), 'start')
+      }
+    }
     const zero = deltaY(0)
-    const ticks = new Set([dLow, 0, dHigh])
-    if (ticks.size === 2 && (dHigh - dLow) >= 2) ticks.add(Math.round((dHigh + dLow) / 2))
     for (const value of ticks) {
       const y = deltaY(value)
       line(left, y, right, y, value === 0 ? 'zero' : 'guide')
-      if (value === 0 || Math.abs(y - zero) >= 11) label(left - 4, y + 3, signed(value), 'end')
+      label(left - 4, y + 3, signed(value), 'end')
     }
-    label(right + 4, top + 3, compact(tHigh), 'start')
-    label(right + 4, bottom + 3, compact(tLow), 'start')
     const bar = Math.min(20, Math.max(1, slot * .61))
     for (const [i, p] of pts.entries()) {
       if (!p.delta) continue
-      const height = Math.max(1, Math.abs(deltaY(p.delta) - zero))
+      const height = Math.max(2, Math.abs(deltaY(p.delta) - zero))
       add('rect', {x: x(i) - bar / 2, y: p.delta > 0 ? zero - height : zero, width: bar, height,
                    class: p.delta < 0 ? 'loss' : 'gain'})
     }
-    let path = '', move = true
+    let path = Number.isFinite(this.openingTotal) ? 'M' + left + ' ' + totalY(this.openingTotal) + ' ' : ''
+    let move = !path
     for (const [i, p] of pts.entries()) {
       if (p.total === null) { move = true; continue }
       path += (move ? 'M' : 'L') + x(i) + ' ' + totalY(p.total) + ' '
@@ -123,7 +135,7 @@ class HistoryPlot {
       const p = pts[i]
       const edge = i === 0 ? 'start' : i === pts.length - 1 ? 'end' : 'middle'
       const tx = i === 0 ? left : i === pts.length - 1 ? right : x(i)
-      label(tx, 112, p.live ? 'Сейчас' : (this.range === '24h' ? this.hour : this.axisDate).format(p.start), edge)
+      label(tx, 146, p.live ? 'Сейчас' : (this.range === '24h' ? this.hour : this.axisDate).format(p.start), edge)
     }
     this.cross = line(0, top, 0, bottom, 'cross')
     this.marker = add('circle', {r: 2.8, class: 'marker'})

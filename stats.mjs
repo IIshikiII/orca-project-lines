@@ -108,6 +108,29 @@ async function cloneHistory(root, original) {
   return { commit, incoming, basis: 'После клонирования' }
 }
 
+// Reflog expiry rewrites the files but leaves their parent directories.
+// A local first commit creates the branch logs before the first push.
+// A normal clone sets up remote tracking first. Never use modification
+// times, which also change during routine Git maintenance.
+async function startedHere(root, common) {
+  async function created(path) {
+    try { return (await lstat(path, { bigint: true })).birthtimeNs }
+    catch (error) { if (error.code === 'ENOENT') return 0n; throw error }
+  }
+  const logs = join(common, 'logs', 'refs')
+  const [local, remote] = await Promise.all([created(join(logs, 'heads')), created(join(logs, 'remotes'))])
+  if (!local || !remote || local >= remote) return false
+  const shallow = await git(root, ['rev-parse', '--is-shallow-repository'])
+  if (shallow.toString().trim() !== 'false') return false
+  // A copied checkout can have new log directories in either order.
+  // Reject history older than the shared Git directory (Git uses seconds).
+  const born = await created(common)
+  if (!born) return false
+  const first = await git(root, ['rev-list', '--first-parent', '--max-parents=0', '--timestamp', 'HEAD'],
+                          { codes: [0, 128] })
+  return Number(first.toString().split(' ', 1)[0]) >= Number(born / 1_000_000_000n)
+}
+
 async function baseline(root) {
   const config = (await git(root, ['config', '--get', 'orcaLines.baseline'], { codes: [0, 1] })).toString().trim()
   if (config) {
@@ -124,7 +147,8 @@ async function baseline(root) {
       return cloneHistory(root, commit)
   }
   const remote = (await git(root, ['remote'])).length > 0
-  if (!remote || match?.[2].startsWith('commit (initial):'))
+  if (!remote || match?.[2].startsWith('commit (initial):') ||
+      (!match?.[2].startsWith('clone:') && await startedHere(root, common)))
     return { commit: null, basis: 'Код проекта' }
   for (const ref of ['@{upstream}', 'refs/remotes/origin/HEAD']) {
     const tip = await sha(root, ref)

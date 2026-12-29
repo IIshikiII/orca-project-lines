@@ -36,11 +36,11 @@
             <button type="button" data-range="all" aria-pressed="false">Всё</button>
           </div>
         </div>
-        <div class="plot-key"><span title="Левая шкала, изменение за интервал"><i class="bar-key"></i>Изменение</span><span title="Правая шкала, сумма к концу интервала"><i class="line-key"></i>Всего</span></div>
+        <div class="plot-key"><span title="Верхний график, строк на конец интервала"><i class="line-key"></i>Всего</span><span title="Нижний график, изменение за интервал"><i class="bar-key"></i>Изменение</span></div>
         <p class="state plot-state" id="history-state" role="status">Читаем историю Git…</p>
         <div id="plot-body" hidden>
           <svg id="plot" tabindex="0" role="slider" aria-label="История строк. Стрелки влево и вправо выбирают интервал." aria-orientation="horizontal"></svg>
-          <div class="point" id="point"><time id="point-date"></time><span id="point-delta" title="Изменение за интервал"></span><span id="point-total" title="Накопленное число строк"></span></div>
+          <div class="point" id="point"><time id="point-date"></time><span id="point-delta" title="Изменение за интервал"></span><span id="point-total" title="Строк на конец интервала"></span></div>
         </div>
       </section>
 

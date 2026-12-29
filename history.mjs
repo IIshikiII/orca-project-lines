@@ -189,7 +189,8 @@ export async function projectHistory(snapshot, range, cache, signal) {
   for (const revision of hashes) {
     totals.set(revision, !revision && shallow && !base.commit ? null : await countRevision(snapshot, revision, cache, signal))
   }
-  let previous = totals.get(prior)
+  const openingTotal = totals.get(prior)
+  let previous = openingTotal
   const points = starts.map((start, i) => {
     const live = i === starts.length - 1
     const total = live ? snapshot.lines : totals.get(revisions[i])
@@ -197,5 +198,5 @@ export async function projectHistory(snapshot, range, cache, signal) {
     previous = total
     return {start, end: live ? now : starts[i + 1], total, delta, live}
   })
-  return {points, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone}
+  return {openingTotal, points, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone}
 }
