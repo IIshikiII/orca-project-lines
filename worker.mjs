@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto'
 import {isAbsolute} from 'node:path'
+import {cacheDirectory} from './cache.mjs'
 import {countProject} from './stats.mjs'
 import {historyCache, periods, projectHistory} from './history.mjs'
 
@@ -61,7 +62,7 @@ async function count(key, item, refresh) {
       [...(data.base.incoming ?? [])].sort(), data.paths])).digest('hex')
     const same = old?.id === id
     const entry = {id, data, time: data.observedAt, index: same ? old.index : indexPaths(data.paths),
-                   history: old?.history ?? historyCache()}
+                   history: old?.history ?? historyCache(cacheDirectory(), item.branch)}
     cache.delete(key)
     cache.set(key, entry)
     if (cache.size > 6) cache.delete(cache.keys().next().value)

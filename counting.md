@@ -27,3 +27,11 @@ The 24-hour view uses hourly intervals. The seven- and 30-day views use local ca
 ## Directory totals
 
 The same per-file count supplies the headline, language totals and directory index. Each file contributes to every ancestor along its relative path. A module laid out as a directory therefore has its own expandable branch. Every directory count equals the sum of its immediate children, regardless of how many children are visible. Zero-contribution paths are omitted. The worker returns up to 48 children per page, ordered by lines and then name, and resolves expansion requests against the in-memory index for that exact workspace snapshot.
+
+## Local history cache
+
+The worker keeps a compact first-parent timeline and up to 1,024 committed totals per worktree and branch. It keeps exact commit times for the recent 48 hours and the last commit per older local calendar day. All four periods can use this index. A fast-forward reads only the revision range after the saved tip and checks the first-parent boundary before appending. A rewritten branch, clock reversal or time zone change rebuilds the timeline. A new period can require measurements of additional commits.
+
+Git supplies the commit IDs and file attributes. Project Lines checks the baseline, incoming commits, working and indexed attribute files, local and global Git rules, shallow boundaries and replacement refs before reusing totals. A rule change invalidates older measurements, including counts of paths that no longer exist. The chart always takes its last point from the current summary. The live worktree scan and origin checks remain independent of the history cache.
+
+The trusted worker uses Node's filesystem API for a disposable local cache under `$XDG_CACHE_HOME/orca-project-lines`, defaulting to `~/.cache/orca-project-lines`. These files use hashed names, owner-only permissions and atomic replacement. Each file is limited to 8 MiB. They hold commit IDs, timestamps, time zone, digests and counts. They exclude source, filenames, user identities, messages, credentials and working changes. The cache is separate from both the repository and Orca settings. Removing these cache files is safe. The next fresh worker rebuilds missing or damaged entries. If the cache directory is unwritable, the worker can still serve the chart.

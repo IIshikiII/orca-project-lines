@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
-import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
+import {mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import test from 'node:test'
 import {pathToFileURL} from 'node:url'
 import {runInNewContext} from 'node:vm'
 import {historyCache, projectHistory} from './history.mjs'
-import {countProject} from './stats.mjs'
+import {countProject, gitEnvironment} from './stats.mjs'
 
 function repository(t) {
   const dir = mkdtempSync(join(tmpdir(), 'project-lines-'))
@@ -24,8 +24,11 @@ function repository(t) {
     writeFileSync(join(cwd, 'code.py'), Array.from({length: lines}, (_, i) => 'line' + i + '\n').join(''))
   }
   function commit(lines, day) {
-    write(lines)
-    git(root, 'add', 'code.py')
+    if (lines === null) git(root, 'rm', '-q', 'code.py')
+    else {
+      write(lines)
+      git(root, 'add', 'code.py')
+    }
     run(root, ['commit', '-qm', 'Change size'], day ? {GIT_COMMITTER_DATE: new Date(2026, 0, day, 12).toISOString()} : {})
     return git(root, 'rev-parse', 'HEAD')
   }
@@ -182,4 +185,124 @@ test('only loss bars cross below the change axis, even after a small loss in a l
   assert.match(elements['point-total'].textContent, /^Σ 42\s601$/)
   plot.select(2)
   assert.equal(elements['point-total'].textContent, 'Σ 0')
+})
+
+async function reading(root, day = 15) {
+  const snapshot = await countProject(root)
+  snapshot.observedAt = new Date(2026, 0, day, 13).getTime()
+  return snapshot
+}
+
+// Observe the actual Git commands rather than inferring a hit from timing.
+async function traceHistory(dir, snapshot, cache, range = 'all') {
+  const path = join(dir, 'events.jsonl')
+  const old = gitEnvironment.GIT_TRACE2_EVENT
+  writeFileSync(path, '')
+  gitEnvironment.GIT_TRACE2_EVENT = path
+  try {
+    const result = await projectHistory(snapshot, range, cache)
+    const commands = readFileSync(path, 'utf8').trim().split('\n').filter(Boolean)
+      .map(line => JSON.parse(line)).filter(event => event.event === 'start').map(event => event.argv)
+    assert.ok(commands.some(args => args.includes('rev-parse')))
+    return {result, commands}
+  } finally {
+    if (old === undefined) delete gitEnvironment.GIT_TRACE2_EVENT
+    else gitEnvironment.GIT_TRACE2_EVENT = old
+  }
+}
+
+test('a new worker reads committed points from disk and always measures the live endpoint', async t => {
+  const {root, dir, commit, write} = repository(t)
+  const folder = join(dir, 'cache')
+  commit(12, 1)
+  commit(9, 6)
+  commit(11, 10)
+  const first = await projectHistory(await reading(root), 'all', historyCache(folder))
+  const [name] = readdirSync(folder)
+  const file = join(folder, name)
+  const saved = readFileSync(file, 'utf8')
+  assert.doesNotMatch(saved, /code\.py|line1|Change size|example\.invalid/)
+  assert.ok(!saved.includes(root))
+  assert.equal(statSync(file).mode & 0o077, 0)
+  write(4)
+  const snapshot = await reading(root)
+  const {result, commands} = await traceHistory(dir, snapshot, historyCache(folder))
+  for (const op of ['log', 'ls-tree', 'cat-file', 'diff', 'blame', 'check-attr']) {
+    assert.ok(!commands.some(args => args.includes(op)), op)
+  }
+  assert.deepEqual(result.points.slice(0, -1), first.points.slice(0, -1))
+  assert.equal(result.points.at(-1).total, 4)
+  assert.equal(result.points.at(-1).delta, -7)
+  assert.equal(readFileSync(file, 'utf8'), saved)
+  const week = await traceHistory(dir, snapshot, historyCache(folder), '7d')
+  assert.ok(!week.commands.some(args => args.includes('log') || args.includes('ls-tree')))
+  assert.equal(week.result.openingTotal, 9)
+})
+
+test('a fast-forward appends only new commits and a rewritten branch drops its abandoned tip', async t => {
+  const {root, dir, git, commit} = repository(t)
+  const folder = join(dir, 'cache')
+  commit(12, 1)
+  const previous = commit(8, 3)
+  await projectHistory(await reading(root), 'all', historyCache(folder))
+  const last = commit(14, 8)
+  const updated = await traceHistory(dir, await reading(root), historyCache(folder))
+  const logs = updated.commands.filter(cmd => cmd.includes('log'))
+  assert.equal(logs.length, 1)
+  assert.ok(logs[0].includes('^' + previous))
+  assert.deepEqual(updated.commands.filter(cmd => cmd.includes('ls-tree')).map(cmd => cmd.at(-1)), [last])
+  assert.equal(updated.result.points.at(-2).total, 14)
+  git(root, 'switch', '-q', '-c', 'rewrite', previous)
+  commit(2, 5)
+  const snapshot = await reading(root)
+  const rewritten = await projectHistory(snapshot, 'all', historyCache(folder))
+  assert.deepEqual(rewritten, await projectHistory(snapshot, 'all', historyCache()))
+  assert.equal(rewritten.points.at(-2).total, 2)
+  assert.ok(!rewritten.points.some(point => point.total === 14))
+})
+
+test('uncommitted rules for deleted paths, repository attributes and explicit baselines invalidate totals', async t => {
+  const {root, dir, git, commit} = repository(t)
+  const folder = join(dir, 'cache')
+  const first = commit(10, 1)
+  commit(16, 2)
+  commit(null, 4)
+  const run = async () => (await projectHistory(await reading(root), 'all', historyCache(folder))).points[1].total
+  assert.equal(await run(), 16)
+  const attr = join(root, '.gitattributes')
+  writeFileSync(attr, 'code.py linguist-vendored\n')
+  assert.equal(await run(), 0)
+  git(root, 'add', '.gitattributes')
+  rmSync(attr)
+  assert.equal(await run(), 0)
+  git(root, 'restore', '--staged', '.gitattributes')
+  const info = join(root, '.git/info/attributes')
+  writeFileSync(info, 'code.py linguist-generated\n')
+  assert.equal(await run(), 0)
+  rmSync(info)
+  assert.equal(await run(), 16)
+  git(root, 'config', 'orcaLines.baseline', first)
+  assert.equal(await run(), 6)
+})
+
+test('corruption, cancellation and unavailable storage leave a usable history', async t => {
+  const {root, dir, commit} = repository(t)
+  const folder = join(dir, 'cache')
+  commit(15, 1)
+  commit(7, 2)
+  const snapshot = await reading(root)
+  const cache = historyCache(folder)
+  const [expected, second] = await Promise.all([projectHistory(snapshot, 'all', cache), projectHistory(snapshot, 'all', cache)])
+  assert.deepEqual(second, expected)
+  const file = join(folder, readdirSync(folder)[0])
+  const original = readFileSync(file)
+  const cancelled = AbortSignal.abort()
+  await assert.rejects(projectHistory(snapshot, 'all', cache, cancelled), {name: 'AbortError'})
+  assert.deepEqual(readFileSync(file), original)
+  writeFileSync(file, 'incomplete')
+  const recovered = await traceHistory(dir, snapshot, historyCache(folder))
+  assert.deepEqual(recovered.result, expected)
+  assert.ok(recovered.commands.some(args => args.includes('ls-tree')))
+  assert.deepEqual(await projectHistory(snapshot, 'all', historyCache(file)), expected)
+  assert.deepEqual(readFileSync(file), original)
 })

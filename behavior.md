@@ -9,3 +9,11 @@ The card inherits the active Orca theme. The upper plot shows project-owned line
 **Given** 120 lines immediately before the visible period, **when** the first interval removes 30 and the second removes the remaining 90, **then** the line starts at 120, falls to 90 and ends at zero. The bars show −30 and −90 below the change axis. An unknown opening balance leaves a gap and the first change unknown.
 
 The structure view starts with the project's top-level folders and files. If the largest entry is a directory, its first level is already open so the artist can see its modules. Opening a directory reveals its immediate children, with branches connecting them and line counts at each level. Folder totals include their descendants and the root agrees with the large number. A path containing only imported or generated code contributes no branch. Expanding and collapsing folders keeps the artist in the sidebar.
+
+## Reusing history
+
+**Given** a completed history calculation, **when** the panel opens again, the worker starts again, or the artist switches periods, **then** previously measured commits under the same counting rules need no further tree reads. The worker reuses the branch timeline across periods. A normal advance adds only the new first-parent commits. A rewritten history gets a fresh timeline. Totals for unchanged commits can still be reused.
+
+**Given** an uncommitted edit, **when** the card refreshes, **then** its live total, last change, directory tree and language totals reflect the current worktree. Historical totals are reusable only with the same baseline, incoming revisions, Git history boundaries and counting rules, including changes to attributes affecting deleted files.
+
+**Given** an unavailable or damaged cache, **when** the worker reads the project, **then** Git and the working tree supply a fresh result. A cancelled request cannot replace a complete result with partial data. Local cache files contain counts, timestamps and opaque identifiers. They stay outside the project and exclude source text, filenames, author details, commit messages and uncommitted totals.

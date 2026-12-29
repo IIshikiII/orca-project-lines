@@ -1,9 +1,10 @@
 // First-parent snapshots of the same attributed source measured in the worktree.
 import {spawn} from 'node:child_process'
-import {createHash} from 'node:crypto'
+import {prepare, persist} from './cache.mjs'
 import {StringDecoder} from 'node:string_decoder'
 import {comparison, countPatch, eligible, excludedLines, git, gitEnvironment, language, nonblank, nul, sourceFiles, sourceGroups} from './stats.mjs'
 
+export {historyCache} from './cache.mjs'
 export const periods = new Set(['24h', '7d', '30d', 'all'])
 const emptyPrefix = Buffer.alloc(0)
 
@@ -11,10 +12,6 @@ function keep(map, key, value, limit) {
   map.set(key, value)
   if (map.size > limit) map.delete(map.keys().next().value)
   return value
-}
-
-export function historyCache() {
-  return {blobs: new Map(), diffs: new Map(), totals: new Map()}
 }
 
 // Consume cat-file's length-prefixed records. Count even very large source files
@@ -88,6 +85,7 @@ async function countRevision(snapshot, revision, cache, signal) {
   const {root, base} = snapshot
   if (!revision || revision === base.commit) return 0
   signal?.throwIfAborted()
+  if (cache.totals.has(revision)) return cache.totals.get(revision)
   const tree = new Map()
   for (const entry of nul(await git(root, ['ls-tree', '-r', '-z', revision], {signal}))) {
     const tab = entry.indexOf('\t'), name = entry.slice(tab + 1)
@@ -95,10 +93,6 @@ async function countRevision(snapshot, revision, cache, signal) {
     if ((mode === '100644' || mode === '100755') && eligible(name)) tree.set(name, hash)
   }
   const files = await sourceFiles(root, [...tree.keys()])
-  // Current import attributes apply retrospectively, including to old deleted paths.
-  const signature = createHash('sha256').update(JSON.stringify([revision, base.commit, [...(base.incoming ?? [])].sort(),
-    files.map(f => [f.name, f.importedAt])])).digest('hex')
-  if (cache.totals.has(signature)) return cache.totals.get(signature)
   const {groups, missingImport} = await sourceGroups(root, base, files, revision)
   const candidates = []
   for (const [commit, names] of groups) {
@@ -140,7 +134,8 @@ async function countRevision(snapshot, revision, cache, signal) {
     }
   }
   await Promise.all(Array.from({length: Math.min(4, candidates.length)}, next))
-  return keep(cache.totals, signature, total, 1024)
+  cache.measured = cache.dirty = true
+  return keep(cache.totals, revision, total, 1024)
 }
 
 function bins(range, first, now) {
@@ -163,23 +158,72 @@ function bins(range, first, now) {
   return dates
 }
 
-export async function projectHistory(snapshot, range, cache, signal) {
-  const {root, head, base, observedAt: now} = snapshot
-  const args = ['log', '--first-parent', '--format=%H %ct', head]
-  if (base.commit) args.push('^' + base.commit)
-  const log = head ? (await git(root, args, {signal})).toString().trim() : ''
-  const shallow = (await git(root, ['rev-parse', '--is-shallow-repository'], {signal})).toString().trim() === 'true'
-  let latest = 0
-  const commits = log ? log.split('\n').reverse().map(row => {
+// Older ranges only sample at local midnight. Keep the last commit of
+// each older day and exact times near the rolling 24-hour window.
+async function timeline({root, head, base, observedAt}, cache, timeZone, signal) {
+  if (!head) return []
+  const previous = cache.timeline
+  const compatible = previous?.timeZone === timeZone && previous.observedAt <= observedAt
+  if (compatible && previous.head === head) return previous.commits
+
+  async function log(after) {
+    const args = ['log', '--first-parent', '--format=%H %ct', head]
+    if (base.commit) args.push('^' + base.commit)
+    if (after) args.push('^' + after)
+    const text = (await git(root, args, {signal})).toString().trim()
+    return text ? text.split('\n').reverse() : []
+  }
+  let rows, commits = []
+  if (compatible) {
+    // An ancestor can be reachable only through a merge's second parent.
+    // Append only when the first-parent chains actually join.
+    try {
+      const extra = await log(previous.head)
+      if (extra.length) {
+        const oldest = extra[0].split(' ')[0]
+        const parent = await git(root, ['rev-parse', '--verify', '--quiet', oldest + '^1'], {signal, codes: [0, 1]})
+        if (parent.toString().trim() === previous.head) {
+          commits = previous.commits.slice()
+          rows = extra
+        }
+      }
+    } catch {
+      signal?.throwIfAborted() // A pruned former tip needs a new timeline.
+    }
+  }
+  rows ??= await log()
+  let latest = commits.at(-1)?.[1] ?? 0
+  for (const row of rows) {
     const [id, epoch] = row.split(' ')
-    latest = Math.min(now, Math.max(latest, Number(epoch) * 1000))
-    return {id, time: latest}
-  }) : []
-  const oldest = commits[0]?.time ?? now
+    latest = Math.max(latest, Number(epoch) * 1000)
+    commits.push([id, latest])
+  }
+  const cutoff = observedAt - 48 * 3_600_000
+  let day, end = 0
+  for (const commit of commits) {
+    const date = commit[1] < cutoff ? new Date(commit[1]).setHours(0, 0, 0, 0) : null
+    if (date !== null && date === day) end--
+    commits[end++] = commit
+    day = date
+  }
+  commits.length = end
+  cache.timeline = {head, commits, timeZone, observedAt}
+  cache.dirty = true
+  return commits
+}
+
+async function calculate(snapshot, range, cache, signal) {
+  signal?.throwIfAborted()
+  await prepare(cache, snapshot, signal)
+  const {root, base, observedAt: now} = snapshot
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+  const commits = await timeline(snapshot, cache, timeZone, signal)
+  const shallow = (await git(root, ['rev-parse', '--is-shallow-repository'], {signal})).toString().trim() === 'true'
+  const oldest = Math.min(now, commits[0]?.[1] ?? now)
   const starts = bins(range, oldest, now)
   let pos = 0, tip = null
   function before(end) {
-    while (pos < commits.length && commits[pos].time < end) tip = commits[pos++].id
+    while (pos < commits.length && commits[pos][1] < end) tip = commits[pos++][0]
     return tip
   }
   const prior = before(starts[0])
@@ -198,5 +242,16 @@ export async function projectHistory(snapshot, range, cache, signal) {
     previous = total
     return {start, end: live ? now : starts[i + 1], total, delta, live}
   })
-  return {openingTotal, points, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone}
+  signal?.throwIfAborted()
+  await persist(cache, signal)
+  return {openingTotal, points, timeZone}
+}
+
+// Period changes can arrive together. A second request reuses the first
+// one's completed revisions and never observes a partially prepared cache.
+export function projectHistory(snapshot, range, cache, signal) {
+  const run = () => calculate(snapshot, range, cache, signal)
+  const result = (cache.pending ?? Promise.resolve()).then(run)
+  cache.pending = result.then(() => {}, () => {})
+  return result
 }
